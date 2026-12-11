@@ -307,6 +307,7 @@ fun ExpressiveGameCard(
                     game = game,
                     modifier = Modifier.fillMaxSize(),
                     compact = false,
+                    onCoverError = onCoverError,
                 )
 
                 // Soft bottom blend into card body
@@ -506,6 +507,7 @@ fun CompactGameRow(
                     .width(136.dp)
                     .height(84.dp)
                     .clip(MaterialTheme.shapes.medium),
+                onCoverError = onCoverError,
             )
 
             Column(

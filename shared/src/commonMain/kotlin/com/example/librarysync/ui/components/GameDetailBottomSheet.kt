@@ -360,7 +360,7 @@ fun GameDetailBottomSheet(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Text(
-                                text = "Steam didn't return which of these achievements are unlocked for this game. The counts above come from your progress summary.",
+                                text = "Steam only returns which achievements are unlocked through a Web API key. The counts above come from your progress summary; add your key in Settings \u2192 Steam Web API Key to see the list.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),

@@ -572,6 +572,7 @@ class LibrarySyncViewModel(
     }
 
     private val coverResolutionInFlight = mutableSetOf<Int>()
+    private val coverResolutionTried = mutableSetOf<Int>()
 
     /**
      * Called by the UI when a cover image fails to load. Newer Steam apps have no asset at
@@ -581,23 +582,27 @@ class LibrarySyncViewModel(
     fun onCoverLoadFailed(gameId: String) {
         val game = gamesFlow.value.find { it.id == gameId } ?: return
         val appId = game.steamAppId ?: return
-        if (game.coverResolved || !coverResolutionInFlight.add(appId)) return
+        if (game.coverResolved || appId in coverResolutionTried) return
+        if (!coverResolutionInFlight.add(appId)) return
+        coverResolutionTried.add(appId)
         viewModelScope.launch {
             val resolved = steamRepository.resolveCoverUrl(appId)
             coverResolutionInFlight.remove(appId)
+            if (resolved == null) {
+                // Do not cache a failure as resolved: the card keeps its placeholder for
+                // this session and the lookup is retried on the next launch.
+                return@launch
+            }
             gamesFlow.update { list ->
                 list.map { item ->
                     if (item.id == gameId) {
-                        item.copy(
-                            coverUrl = resolved ?: item.coverUrl,
-                            coverResolved = true,
-                        )
+                        item.copy(coverUrl = resolved, coverResolved = true)
                     } else {
                         item
                     }
                 }
             }
-            if (resolved != null) persistCurrentState()
+            persistCurrentState()
         }
     }
 
