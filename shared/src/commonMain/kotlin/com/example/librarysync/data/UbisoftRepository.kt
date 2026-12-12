@@ -139,6 +139,7 @@ class UbisoftRepository(
         statscardWithStats = 0
         statscardEmpty = 0
         statscardFailed = 0
+        statscardFailures.clear()
         val seenNames = linkedSetOf<String>()
         // A test server is not a game: it is the one row that always has fresh stats, so keeping
         // it made a single-game count look like the whole library was failing.
@@ -150,7 +151,10 @@ class UbisoftRepository(
             val stats = runCatching { fetchStats(session, game.spaceId) }.getOrDefault(emptyList())
             for (stat in stats) seenNames += stat.name
             val unlocked = stats.firstOrNull { stat ->
-                stat.name.contains("achievement", ignoreCase = true) && stat.value.toIntOrNull() != null
+                // Case, spacing and punctuation vary between games, so the name is compared
+                // without them rather than by an exact string.
+                stat.name.lowercase().filter { it.isLetterOrDigit() }.contains("achievement") &&
+                    stat.value.toIntOrNull() != null
             }?.value?.toIntOrNull()
             val playtime = stats.firstOrNull { stat ->
                 stat.name.contains("time", ignoreCase = true) ||
@@ -177,10 +181,15 @@ class UbisoftRepository(
             ", with an achievement count " + built.count { it.unlockedAchievementsOverride != null } +
             ", statscards: " + statscardWithStats + " with stats, " + statscardEmpty + " empty, " +
             statscardFailed + " failed" +
+            (if (statscardFailures.isEmpty()) {
+                ""
+            } else {
+                " [" + statscardFailures.distinct().take(4).joinToString("; ") + "]"
+            }) +
             (if (seenNames.isEmpty()) {
                 "; statscard named no stats"
             } else {
-                "; stats seen: " + seenNames.joinToString(", ").take(160)
+                "; stats seen: " + seenNames.joinToString(", ").take(240)
             })
         built
     }
@@ -279,9 +288,47 @@ class UbisoftRepository(
      * guess at which field holds them.
      */
     private suspend fun fetchStats(session: UbisoftSession, spaceId: String): List<UbiStat> {
-        // One id, not two: the profile id is what a profile endpoint wants, and asking twice for
-        // every game without stats doubled the calls for nothing.
+        // One id, not two: the profile id is what a profile endpoint wants.
         val id = session.profileId.takeIf { it.isNotBlank() } ?: "me"
+        val first = statscardCall(session, id, spaceId)
+        if (first.stats.isNotEmpty()) {
+            statscardWithStats++
+            return first.stats
+        }
+        if (first.status in 200..299) {
+            statscardEmpty++
+            return emptyList()
+        }
+        // A rate limit or a server hiccup clears on its own; a refusal does not, so only those are
+        // worth a second ask.
+        val worthRetry = first.status == 429 || first.status >= 500 || first.status == 0
+        if (worthRetry) {
+            delay(1500)
+            val second = statscardCall(session, id, spaceId)
+            if (second.stats.isNotEmpty()) {
+                statscardWithStats++
+                return second.stats
+            }
+            if (second.status in 200..299) {
+                statscardEmpty++
+                return emptyList()
+            }
+            statscardFailed++
+            statscardFailures += describeFailure(second)
+            return emptyList()
+        }
+        statscardFailed++
+        statscardFailures += describeFailure(first)
+        return emptyList()
+    }
+
+    private data class StatscardAnswer(val status: Int, val stats: List<UbiStat>)
+
+    private suspend fun statscardCall(
+        session: UbisoftSession,
+        id: String,
+        spaceId: String,
+    ): StatscardAnswer {
         val response = runCatching {
             client.get(
                 "https://public-ubiservices.ubi.com/v1/profiles/$id/statscard?spaceId=$spaceId",
@@ -289,24 +336,26 @@ class UbisoftRepository(
                 sessionHeaders(session, "en-GB")
                 header("Ubi-SpaceId", spaceId)
             }
-        }.getOrNull()
-        if (response == null) {
-            statscardFailed++
-            return emptyList()
-        }
-        if (!response.status.isSuccess()) {
-            statscardFailed++
-            return emptyList()
-        }
-        val stats = parseStats(response.bodyAsText())
-        if (stats.isEmpty()) statscardEmpty++ else statscardWithStats++
-        return stats
+        }.getOrNull() ?: return StatscardAnswer(0, emptyList())
+        val body = response.bodyAsText()
+        lastStatscardBody = body
+        return StatscardAnswer(response.status.value, parseStats(body))
     }
+
+    /** The reason a call failed, so the status line says why instead of only counting it. */
+    private fun describeFailure(answer: StatscardAnswer): String {
+        val reason = if (answer.status == 0) "no answer" else "HTTP " + answer.status
+        val body = lastStatscardBody.orEmpty().replace("\n", " ").trim().take(60)
+        return reason + (if (body.isBlank()) "" else " (" + body + ")")
+    }
+
+    private var lastStatscardBody: String? = null
 
     /** Per-sync tallies, so "one game of eleven" is a measured fact rather than a guess. */
     private var statscardWithStats = 0
     private var statscardEmpty = 0
     private var statscardFailed = 0
+    private val statscardFailures = mutableListOf<String>()
 
     /**
      * The stat names and values out of a statscard payload. Each entry names itself in
