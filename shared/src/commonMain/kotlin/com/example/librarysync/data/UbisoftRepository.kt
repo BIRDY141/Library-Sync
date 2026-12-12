@@ -140,6 +140,7 @@ class UbisoftRepository(
         statscardEmpty = 0
         statscardFailed = 0
         statscardFailures.clear()
+        achievementStatNote = null
         val seenNames = linkedSetOf<String>()
         // A test server is not a game: it is the one row that always has fresh stats, so keeping
         // it made a single-game count look like the whole library was failing.
@@ -150,12 +151,16 @@ class UbisoftRepository(
             val gameId = "ubisoft-" + game.spaceId
             val stats = runCatching { fetchStats(session, game.spaceId) }.getOrDefault(emptyList())
             for (stat in stats) seenNames += stat.name
-            val unlocked = stats.firstOrNull { stat ->
+            val achievementStat = stats.firstOrNull { stat ->
                 // Case, spacing and punctuation vary between games, so the name is compared
                 // without them rather than by an exact string.
                 stat.name.lowercase().filter { it.isLetterOrDigit() }.contains("achievement") &&
-                    stat.value.toIntOrNull() != null
-            }?.value?.toIntOrNull()
+                    stat.number() != null
+            }
+            val unlocked = achievementStat?.number()
+            if (achievementStat != null && achievementStatNote == null) {
+                achievementStatNote = achievementStat.name + " {" + achievementStat.describe() + "}"
+            }
             val playtime = stats.firstOrNull { stat ->
                 stat.name.contains("time", ignoreCase = true) ||
                     stat.name.contains("played", ignoreCase = true)
@@ -186,6 +191,7 @@ class UbisoftRepository(
             } else {
                 " [" + statscardFailures.distinct().take(4).joinToString("; ") + "]"
             }) +
+            (achievementStatNote?.let { "; achievement stat " + it } ?: "") +
             (if (seenNames.isEmpty()) {
                 "; statscard named no stats"
             } else {
@@ -357,6 +363,9 @@ class UbisoftRepository(
     private var statscardFailed = 0
     private val statscardFailures = mutableListOf<String>()
 
+    /** The full field set of the achievements stat, once, so its shape is on record. */
+    private var achievementStatNote: String? = null
+
     /**
      * The stat names and values out of a statscard payload. Each entry names itself in
      * `displayName`, and the number it holds is `value`, or `lastModified` where Ubisoft puts the
@@ -372,10 +381,13 @@ class UbisoftRepository(
                 is JsonObject -> {
                     val name = element["displayName"]?.jsonPrimitive?.contentOrNull
                     if (!name.isNullOrBlank()) {
-                        val value = element["value"]?.jsonPrimitive?.contentOrNull
-                            ?: element["lastModified"]?.jsonPrimitive?.contentOrNull
-                            ?: element["obj"]?.jsonPrimitive?.contentOrNull
-                        if (!value.isNullOrBlank()) out += UbiStat(name.trim(), value.trim())
+                        val fields = element.mapNotNull { (key, value) ->
+                            val text = (value as? kotlinx.serialization.json.JsonPrimitive)
+                                ?.contentOrNull?.trim()
+                            if (text.isNullOrBlank()) null else key to text
+                        }.toMap()
+                        val value = fields["value"] ?: fields["lastModified"] ?: fields["obj"].orEmpty()
+                        out += UbiStat(name.trim(), value, fields)
                     }
                     element.values.forEach { walk(it) }
                 }
@@ -580,7 +592,32 @@ data class UbiEntitlement(
 )
 
 /** One named stat from a game's statscard. */
-data class UbiStat(val name: String, val value: String)
+data class UbiStat(
+    val name: String,
+    val value: String,
+    /** Every scalar field the stat carried, so the shape is on record rather than inferred. */
+    val fields: Map<String, String> = emptyMap(),
+) {
+    /**
+     * The stat's number. `value` holds it for most stats, but an Integer stat can carry it in
+     * `lastModified` while `value` is absent or zero, which is exactly what his Ghost Recon stat
+     * did, so a zero falls through to the other fields instead of being taken as the answer.
+     */
+    fun number(): Int? {
+        val primary = fields["value"]?.toIntOrNull()
+        if (primary != null && primary != 0) return primary
+        val lastModified = fields["lastModified"]?.toIntOrNull()
+        if (lastModified != null && lastModified != 0) return lastModified
+        val any = fields.entries
+            .filter { it.key != "value" && it.key != "lastModified" }
+            .mapNotNull { it.value.toIntOrNull() }
+            .firstOrNull { it != 0 }
+        return primary ?: lastModified ?: any
+    }
+
+    /** "displayName=..., format=Integer, lastModified=2", for the status line. */
+    fun describe(): String = fields.entries.joinToString(", ") { it.key + "=" + it.value }.take(180)
+}
 
 data class UbiGame(
     val spaceId: String = "",

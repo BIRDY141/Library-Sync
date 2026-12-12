@@ -157,3 +157,29 @@ class TestBuildTitleTest {
         assertTrue(!com.example.librarysync.data.SteamArtLookup.looksLikeTestBuild("Assassin's Creed® Chronicles: China"))
     }
 }
+
+/** An Integer stat can carry its number in lastModified while value is absent or zero. */
+class UbisoftStatNumberTest {
+    @Test
+    fun theNumberIsTakenFromWhicheverFieldCarriesIt() {
+        val zeroValue = com.example.librarysync.data.UbiStat(
+            name = "Achievements Unlocked",
+            value = "0",
+            fields = mapOf(
+                "displayName" to "Achievements Unlocked",
+                "format" to "Integer",
+                "value" to "0",
+                "lastModified" to "2",
+            ),
+        )
+        assertEquals(2, zeroValue.number())
+        val plain = com.example.librarysync.data.UbiStat(
+            name = "Headshots",
+            value = "17",
+            fields = mapOf("displayName" to "Headshots", "value" to "17"),
+        )
+        assertEquals(17, plain.number())
+        val none = com.example.librarysync.data.UbiStat(name = "x", value = "", fields = emptyMap())
+        assertEquals(null, none.number())
+    }
+}
