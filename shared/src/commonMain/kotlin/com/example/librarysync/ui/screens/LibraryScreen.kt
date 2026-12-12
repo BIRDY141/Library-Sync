@@ -300,8 +300,8 @@ fun LibraryScreen(
                     item(key = "no-connections") {
                         EmptyLibraryState(
                             title = "Connect your Steam library",
-                            subtitle = "Sign in with Steam to pull your real owned games, playtime, cover art, and achievements.",
-                            actionLabel = "Sign in with Steam",
+                            subtitle = "Connect your accounts to pull your real owned games, playtime, cover art, and achievements.",
+                            actionLabel = "Connect your accounts",
                             showSteamIcon = true,
                             onAction = onOpenSteamLogin,
                         )

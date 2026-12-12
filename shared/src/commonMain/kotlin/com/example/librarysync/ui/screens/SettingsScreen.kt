@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -81,6 +82,8 @@ fun SettingsScreen(
     onSetDynamicColor: (Boolean) -> Unit,
     onSetCompactMode: (Boolean) -> Unit,
     onOpenSteamLogin: () -> Unit,
+    onOpenGogLogin: () -> Unit,
+    onOpenEaLogin: () -> Unit,
     onUpdateSteamApiKey: (String) -> Unit,
     onSyncPlatform: (GamePlatform) -> Unit,
     onSyncAll: () -> Unit,
@@ -211,7 +214,13 @@ fun SettingsScreen(
                     gameCount = count,
                     hasApiKey = !state.steamSession?.apiKey.isNullOrBlank(),
                     onSync = { onSyncPlatform(connection.platform) },
-                    onConnect = onOpenSteamLogin,
+                    onConnect = {
+                        when (connection.platform) {
+                            GamePlatform.GOG -> onOpenGogLogin()
+                            GamePlatform.EA -> onOpenEaLogin()
+                            else -> onOpenSteamLogin()
+                        }
+                    },
                     onConfigureApiKey = { showApiKeyDialog = true },
                     onDisconnect = { onDisconnectPlatform(connection.platform) },
                 )
@@ -422,6 +431,10 @@ private fun PlatformConnectionCard(
                                 "${connection.accountHandle} • $gameCount games"
                             } else if (platform == GamePlatform.STEAM) {
                                 "Sign in via Steam OpenID 2.0"
+                            } else if (platform == GamePlatform.GOG) {
+                                "Sign in with your GOG account"
+                            } else if (platform == GamePlatform.EA) {
+                                "Sign in with your EA account"
                             } else {
                                 "Not connected yet"
                             },
@@ -429,6 +442,15 @@ private fun PlatformConnectionCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+
+                connection.diagnostics?.takeIf { it.isNotBlank() }?.let { diagnostics ->
+                    Text(
+                        text = diagnostics,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 if (connection.isSyncing) {
@@ -478,17 +500,19 @@ private fun PlatformConnectionCard(
                         Text("Sync")
                     }
 
-                    OutlinedButton(
-                        onClick = onConfigureApiKey,
-                        enabled = !connection.isSyncing,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (hasApiKey) "API Key ✓" else "API Key")
+                    if (platform == GamePlatform.STEAM) {
+                        OutlinedButton(
+                            onClick = onConfigureApiKey,
+                            enabled = !connection.isSyncing,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (hasApiKey) "API Key ✓" else "API Key")
+                        }
                     }
 
                     OutlinedButton(
@@ -507,12 +531,16 @@ private fun PlatformConnectionCard(
                         Text("Unlink")
                     }
                 } else {
-                    // Only Steam has a sign-in flow. The other platforms are listed so the
-                    // library is honest about what it supports, not to fake a connection.
+                    // Steam and GOG both have a sign-in flow. The remaining platforms are
+                    // listed so the library is honest about what it supports, not to fake a
+                    // connection.
+                    val canSignIn = platform == GamePlatform.STEAM ||
+                        platform == GamePlatform.GOG ||
+                        platform == GamePlatform.EA
                     Button(
                         onClick = onConnect,
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = platform == GamePlatform.STEAM,
+                        enabled = canSignIn,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddLink,
@@ -520,7 +548,14 @@ private fun PlatformConnectionCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(if (platform == GamePlatform.STEAM) "Sign in with Steam" else "Coming soon")
+                        Text(
+                            when (platform) {
+                                GamePlatform.STEAM -> "Sign in with Steam"
+                                GamePlatform.GOG -> "Sign in with GOG"
+                                GamePlatform.EA -> "Sign in with EA"
+                                else -> "Coming soon"
+                            },
+                        )
                     }
                 }
             }

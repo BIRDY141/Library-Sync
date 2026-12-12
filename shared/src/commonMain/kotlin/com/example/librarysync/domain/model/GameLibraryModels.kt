@@ -32,7 +32,7 @@ enum class GamePlatform(
         id = "ea",
         displayName = "EA App",
         shortName = "EA",
-        isSupported = false,
+        isSupported = true,
     ),
     UBISOFT(
         id = "ubisoft",
@@ -68,6 +68,9 @@ data class Game(
     val platforms: List<GamePlatform>,
     val playtimeMinutes: Int,
     val recentPlaytimeMinutes: Int = 0,
+    // False when the platform does not report playtime at all (GOG), so the UI can say so
+    // instead of showing a confident "0m".
+    val playtimeKnown: Boolean = true,
     val lastPlayedLabel: String,
     val lastPlayedEpochOrder: Long,
     val steamAppId: Int? = null,
@@ -108,7 +111,7 @@ data class Game(
         get() = totalAchievementsCount > 0 && unlockedAchievementsCount == totalAchievementsCount
 
     val formattedPlaytime: String
-        get() = formatMinutes(playtimeMinutes)
+        get() = if (playtimeKnown) formatMinutes(playtimeMinutes) else "\u2014"
 
     val formattedRecentPlaytime: String
         get() = if (recentPlaytimeMinutes <= 0) "0m" else formatMinutes(recentPlaytimeMinutes)
@@ -132,8 +135,21 @@ data class GogSession(
     val avatarUrl: String? = null,
     val accessToken: String? = null,
     val refreshToken: String? = null,
+    // The gog.com web session cookies from the in-app sign-in. GOG has no OAuth client for
+    // third-party apps, so this session is what authorizes the library calls.
+    val cookies: String? = null,
     val lastSyncedLabel: String? = null,
 )
+
+@Serializable
+data class EaSession(
+    val pid: String,
+    val personaId: String,
+    val eaId: String,
+    val accessToken: String,
+    val lastSyncedLabel: String? = null,
+)
+
 
 data class SteamLoginResult(
     val steamId64: String,
@@ -204,4 +220,6 @@ data class PlatformConnection(
     val avatarUrl: String? = null,
     val lastSyncedLabel: String? = null,
     val isSyncing: Boolean = false,
+    // Shown under the card while a platform's fetch is worth explaining (GOG).
+    val diagnostics: String? = null,
 )
