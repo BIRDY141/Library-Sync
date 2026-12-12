@@ -157,19 +157,3 @@ class TestBuildTitleTest {
         assertTrue(!com.example.librarysync.data.SteamArtLookup.looksLikeTestBuild("Assassin's Creed® Chronicles: China"))
     }
 }
-
-/** The statistics endpoint names its fields, so the unit comes from the name. */
-class UbisoftStatsPlaytimeTest {
-    @Test
-    fun playtimeComesFromTheNamedField() {
-        val body = """{"spaceId":"x","stats":{"TotalAbsolutePlaytime":72720,"Deaths":41}}"""
-        val found = com.example.librarysync.data.UbisoftRepository.parsePlaytimeField(body)
-        assertEquals("TotalAbsolutePlaytime", found?.first)
-        assertEquals("72720", found?.second)
-        assertEquals(1212, found?.third)
-        assertEquals(
-            null,
-            com.example.librarysync.data.UbisoftRepository.parsePlaytimeField("""{"stats":{"Deaths":41}}"""),
-        )
-    }
-}

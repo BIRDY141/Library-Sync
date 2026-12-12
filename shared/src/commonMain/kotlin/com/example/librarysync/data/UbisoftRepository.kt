@@ -140,10 +140,6 @@ class UbisoftRepository(
         statscardEmpty = 0
         statscardFailed = 0
         statscardFailures.clear()
-        statsEndpointWithPlaytime = 0
-        statsEndpointEmpty = 0
-        statsEndpointFailed = 0
-        playtimeRawNote = null
         val seenNames = linkedSetOf<String>()
         // A test server is not a game: it is the one row that always has fresh stats, so keeping
         // it made a single-game count look like the whole library was failing.
@@ -164,19 +160,14 @@ class UbisoftRepository(
                 stat.name.contains("time", ignoreCase = true) ||
                     stat.name.contains("played", ignoreCase = true)
             }
-            val statsPlaytime = if (playtime == null) {
-                runCatching { fetchStatsEndpointPlaytime(session, game.spaceId) }.getOrNull()
-            } else {
-                null
-            }
             Game(
                 id = gameId,
                 title = game.name.ifBlank { "Ubisoft game " + game.spaceId },
                 platforms = listOf(GamePlatform.UBISOFT),
                 // A time stat is only shown when its name says the unit; otherwise the raw name and
                 // value go to the status line and the card shows no number rather than a wrong one.
-                playtimeMinutes = playtime?.let { statMinutes(it) } ?: statsPlaytime ?: 0,
-                playtimeKnown = playtime?.let { statMinutes(it) } != null || statsPlaytime != null,
+                playtimeMinutes = playtime?.let { statMinutes(it) } ?: 0,
+                playtimeKnown = playtime?.let { statMinutes(it) } != null,
                 recentPlaytimeMinutes = 0,
                 lastPlayedLabel = "",
                 lastPlayedEpochOrder = 0L,
@@ -195,9 +186,6 @@ class UbisoftRepository(
             } else {
                 " [" + statscardFailures.distinct().take(4).joinToString("; ") + "]"
             }) +
-            ", playtime: " + statsEndpointWithPlaytime + " games, " + statsEndpointEmpty +
-            " without, " + statsEndpointFailed + " failed" +
-            (playtimeRawNote?.let { " (" + it + ")" } ?: "") +
             (if (seenNames.isEmpty()) {
                 "; statscard named no stats"
             } else {
@@ -336,49 +324,6 @@ class UbisoftRepository(
         statscardFailures += describeFailure(first)
         return emptyList()
     }
-
-    /**
-     * Playtime from Ubisoft's second statistics endpoint, the one their own clients use for game
-     * statistics. The field names itself, so the unit comes from the name, and seconds where the
-     * name states none (the convention their play-time field uses). A 412 or an empty answer means
-     * this game has none, never zero.
-     */
-    private suspend fun fetchStatsEndpointPlaytime(session: UbisoftSession, spaceId: String): Int? {
-        val id = session.profileId.takeIf { it.isNotBlank() } ?: "me"
-        val response = runCatching {
-            client.get(
-                "https://public-ubiservices.ubi.com/v1/profiles/$id/stats?spaceId=$spaceId",
-            ) {
-                sessionHeaders(session, "en-GB")
-                header("Ubi-SpaceId", spaceId)
-            }
-        }.getOrNull()
-        if (response == null) {
-            statsEndpointFailed++
-            return null
-        }
-        if (response.status.value == 412) {
-            statsEndpointEmpty++
-            return null
-        }
-        if (!response.status.isSuccess()) {
-            statsEndpointFailed++
-            return null
-        }
-        val found = parsePlaytimeField(response.bodyAsText())
-        if (found == null) {
-            statsEndpointEmpty++
-            return null
-        }
-        statsEndpointWithPlaytime++
-        playtimeRawNote = found.first + "=" + found.second
-        return found.third
-    }
-
-    private var statsEndpointWithPlaytime = 0
-    private var statsEndpointEmpty = 0
-    private var statsEndpointFailed = 0
-    private var playtimeRawNote: String? = null
 
     private data class StatscardAnswer(val status: Int, val stats: List<UbiStat>)
 
@@ -618,38 +563,6 @@ class UbisoftRepository(
 
         /** The stat the playtime came from, for the status line. */
         private var statscardNote: String? = null
-
-        /**
-         * The play-time field out of a statistics payload: its name, its raw value and the minutes it
-         * means. Only a field whose own name mentions playtime is taken.
-         */
-        fun parsePlaytimeField(body: String): Triple<String, String, Int>? {
-            val parser = Json { ignoreUnknownKeys = true; isLenient = true }
-            val root = runCatching { parser.parseToJsonElement(body) }.getOrNull() ?: return null
-            var result: Triple<String, String, Int>? = null
-            fun walk(element: kotlinx.serialization.json.JsonElement, name: String) {
-                if (result != null) return
-                when (element) {
-                    is JsonObject -> element.forEach { (key, value) -> walk(value, key) }
-                    is JsonArray -> element.forEach { walk(it, name) }
-                    else -> {
-                        val key = name.lowercase()
-                        if (!key.contains("playtime")) return
-                        val raw = element.jsonPrimitive.contentOrNull?.trim() ?: return
-                        val number = raw.toDoubleOrNull() ?: return
-                        val minutes = when {
-                            key.contains("hour") -> (number * 60).toInt()
-                            key.contains("minute") -> number.toInt()
-                            key.contains("second") -> (number / 60).toInt()
-                            else -> (number / 60).toInt()
-                        }
-                        if (minutes > 0) result = Triple(name, raw, minutes)
-                    }
-                }
-            }
-            walk(root, "")
-            return result
-        }
 
         fun parsePlaytimeMinutes(body: String): Int? {
             val match = Regex("(?i)(\\d+)\\s*h\\s*(\\d+)?\\s*m?").find(body) ?: return null

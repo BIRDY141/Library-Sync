@@ -1003,6 +1003,26 @@ class LibrarySyncViewModel(
                 ubisoftSessionFlow.value = session.copy(lastSyncedLabel = "Just now")
                 ubisoftDiagnosticsFlow.value = ubisoftRepository.lastSyncDiagnostics
                 persistCurrentState()
+                // Proof that the count survives the write: read the saved state back, not the
+                // in-memory copy, and say what the row carries and which field the card reads.
+                val savedRow = runCatching {
+                    sessionStorage.load().games.firstOrNull { GamePlatform.UBISOFT in it.platforms }
+                }.getOrNull()
+                val savedWithCount = runCatching {
+                    sessionStorage.load().games
+                        .filter { GamePlatform.UBISOFT in it.platforms }
+                        .filter { it.unlockedAchievementsOverride != null }
+                }.getOrNull().orEmpty()
+                ubisoftDiagnosticsFlow.value = (ubisoftDiagnosticsFlow.value ?: "") +
+                    "; saved rows with a count: " + savedWithCount.size +
+                    (savedWithCount.firstOrNull()?.let { row ->
+                        " (" + row.title + " = " + row.unlockedAchievementsOverride +
+                            ", platform " + row.platforms.joinToString(",") + ")"
+                    } ?: "") +
+                    "; card reads unlockedAchievementsOverride, first row " +
+                    (savedRow?.let { row ->
+                        row.title + " = " + (row.unlockedAchievementsOverride ?: "none")
+                    } ?: "absent")
                 // Ubisoft's own payload names no art, so covers come from Steam by title with the
                 // same guard and the same threshold EA uses. Its own coroutine: a cover that will
                 // not resolve can never fail the sync.

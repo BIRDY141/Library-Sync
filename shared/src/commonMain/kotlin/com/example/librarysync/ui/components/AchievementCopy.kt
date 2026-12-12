@@ -56,10 +56,9 @@ fun cardFailureLine(diagnostics: String?): String? {
  * something is missing, so the GOG card does not show the two slots at all.
  */
 fun showsPlaytime(game: Game): Boolean = when (game.platforms.firstOrNull()) {
-    // GOG keeps playtime in Galaxy's own database. Ubisoft shows it only when its statistics
-    // endpoint named a play-time field for that game.
-    GamePlatform.GOG -> false
-    GamePlatform.UBISOFT -> game.playtimeKnown
+    // GOG keeps playtime in Galaxy's own database, and Ubisoft's account has no play-time field at
+    // either of its endpoints. Both are closed: no slot, and no claim about their side.
+    GamePlatform.GOG, GamePlatform.UBISOFT -> false
     else -> true
 }
 
