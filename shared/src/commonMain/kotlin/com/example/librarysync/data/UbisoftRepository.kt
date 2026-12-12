@@ -337,19 +337,16 @@ class UbisoftRepository(
                 header("Ubi-SpaceId", spaceId)
             }
         }.getOrNull() ?: return StatscardAnswer(0, emptyList())
-        val body = response.bodyAsText()
-        lastStatscardBody = body
-        return StatscardAnswer(response.status.value, parseStats(body))
+        return StatscardAnswer(response.status.value, parseStats(response.bodyAsText()))
     }
 
-    /** The reason a call failed, so the status line says why instead of only counting it. */
-    private fun describeFailure(answer: StatscardAnswer): String {
-        val reason = if (answer.status == 0) "no answer" else "HTTP " + answer.status
-        val body = lastStatscardBody.orEmpty().replace("\n", " ").trim().take(60)
-        return reason + (if (body.isBlank()) "" else " (" + body + ")")
-    }
-
-    private var lastStatscardBody: String? = null
+    /**
+     * The stage and status of a failure, nothing more. A response body is never printed: it can
+     * carry session or account data, and the code plus the stage has always been enough to choose
+     * the next step.
+     */
+    private fun describeFailure(answer: StatscardAnswer): String =
+        "statscard " + (if (answer.status == 0) "no answer" else "HTTP " + answer.status)
 
     /** Per-sync tallies, so "one game of eleven" is a measured fact rather than a guess. */
     private var statscardWithStats = 0
