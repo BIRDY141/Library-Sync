@@ -119,7 +119,15 @@ data class GogProfileStats(
 ) {
     fun describe(): String {
         if (byId.isEmpty()) {
-            return "profile stats: " + (reason.ifBlank { "no figures" })
+            // Said in words he can act on: a private profile is a setting on his side, not a bug.
+            val why = when {
+                status == 404 || status == 403 || reason == "answered HTML" ->
+                    "GOG profile is not public, so no playtime or achievements are shown"
+                status in 200..299 -> "GOG profile has no figures for these games"
+                status == 0 -> "GOG profile could not be reached"
+                else -> "GOG answered HTTP " + status
+            }
+            return "profile stats: " + why
         }
         val withPlaytime = byId.values.count { it.playtimeMinutes > 0 }
         val withAchievements = byId.values.count { it.achievementSupport && it.achievementsPercent != null }

@@ -480,6 +480,16 @@ private fun PlatformConnectionCard(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        // One line that explains why a Ubisoft game's card carries no playtime
+                        // and no achievements, so the quiet card reads as the truth rather than
+                        // as a panel that failed to load.
+                        if (connection.isConnected && platform == GamePlatform.UBISOFT) {
+                            Text(
+                                text = "Ubisoft doesn't share playtime or achievements with other apps",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            )
+                        }
                     }
                 }
 
