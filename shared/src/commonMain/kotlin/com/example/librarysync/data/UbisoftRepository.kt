@@ -151,15 +151,16 @@ class UbisoftRepository(
             val gameId = "ubisoft-" + game.spaceId
             val stats = runCatching { fetchStats(session, game.spaceId) }.getOrDefault(emptyList())
             for (stat in stats) seenNames += stat.name
+            // The stat Ubisoft calls "Achievements Unlocked" carries no count: it has no value
+            // field, its lastModified is a date, and the only number in it is an ordinal of 0. A
+            // stale zero shown as a count is worse than no count, so none is set, and the one
+            // stat that looks like it could hold one is recorded in full for the record.
             val achievementStat = stats.firstOrNull { stat ->
-                // Case, spacing and punctuation vary between games, so the name is compared
-                // without them rather than by an exact string.
-                stat.name.lowercase().filter { it.isLetterOrDigit() }.contains("achievement") &&
-                    stat.number() != null
+                stat.name.lowercase().filter { it.isLetterOrDigit() }.contains("achievement")
             }
-            val unlocked = achievementStat?.number()
             if (achievementStat != null && achievementStatNote == null) {
-                achievementStatNote = achievementStat.name + " {" + achievementStat.describe() + "}"
+                achievementStatNote = achievementStat.name + " has no count: {" +
+                    achievementStat.fields.entries.joinToString(", ") { it.key + "=" + it.value } + "}"
             }
             val playtime = stats.firstOrNull { stat ->
                 stat.name.contains("time", ignoreCase = true) ||
@@ -178,25 +179,12 @@ class UbisoftRepository(
                 lastPlayedEpochOrder = 0L,
                 coverUrl = null,
                 isFavorite = gameId in existingFavorites,
-                unlockedAchievementsOverride = unlocked,
             )
         }
         lastSyncDiagnostics = "entitlements " + entitlements.size +
             ", spaces " + spaceIds.size + ", games " + built.size +
-            ", with an achievement count " + built.count { it.unlockedAchievementsOverride != null } +
-            ", statscards: " + statscardWithStats + " with stats, " + statscardEmpty + " empty, " +
-            statscardFailed + " failed" +
-            (if (statscardFailures.isEmpty()) {
-                ""
-            } else {
-                " [" + statscardFailures.distinct().take(4).joinToString("; ") + "]"
-            }) +
-            (achievementStatNote?.let { "; achievement stat " + it } ?: "") +
-            (if (seenNames.isEmpty()) {
-                "; statscard named no stats"
-            } else {
-                "; stats seen: " + seenNames.joinToString(", ").take(240)
-            })
+            "; Ubisoft does not serve a trustworthy achievement count" +
+            (achievementStatNote?.let { "; " + it } ?: "; no achievements stat came back")
         built
     }
 

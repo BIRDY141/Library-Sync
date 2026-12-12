@@ -62,7 +62,10 @@ fun showsPlaytime(game: Game): Boolean = when (game.platforms.firstOrNull()) {
     else -> true
 }
 
-fun showsAchievements(game: Game): Boolean = game.platforms.firstOrNull() != GamePlatform.GOG
+fun showsAchievements(game: Game): Boolean =
+    game.platforms.firstOrNull() != GamePlatform.GOG &&
+        // Ubisoft's only achievements stat carries no count, so it has nothing to show.
+        game.platforms.firstOrNull() != GamePlatform.UBISOFT
 
 /**
  * What a card says about achievements when there is no total to draw a bar from. Ubisoft reports
