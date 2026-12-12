@@ -1,5 +1,6 @@
 package com.example.librarysync
 
+import com.example.librarysync.data.GogRepository
 import com.example.librarysync.data.PersistedAppState
 import com.example.librarysync.data.SessionStorage
 import com.example.librarysync.data.SteamConfirmationType
@@ -11,6 +12,7 @@ import com.example.librarysync.domain.model.GamePlatform
 import com.example.librarysync.domain.model.GameSortOption
 import com.example.librarysync.domain.model.LibraryViewMode
 import com.example.librarysync.domain.model.SteamLoginResult
+import com.example.librarysync.domain.model.UbisoftSession
 import com.example.librarysync.domain.model.formatMinutes
 import com.example.librarysync.ui.LibrarySyncViewModel
 import com.example.librarysync.ui.theme.ThemeMode
@@ -313,6 +315,49 @@ class LibrarySyncViewModelTest {
     }
 
     @Test
+    fun gogConnectOpensTheLoginPageNotASheet() = runTest(testDispatcher) {
+        val vm = LibrarySyncViewModel(
+            steamRepository = createMockSteamRepository(),
+            sessionStorage = InMemorySessionStorage(),
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.openGogLogin()
+        advanceUntilIdle()
+
+        // Tapping Connect on GOG must reach the login page view: the sheet stays out of the way.
+        assertTrue(vm.uiState.value.showGogWebLoginDialog)
+        assertFalse(vm.uiState.value.showGogLoginDialog)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun gogDoneWithoutASessionClosesTheViewAndSaysWhy() = runTest(testDispatcher) {
+        val vm = LibrarySyncViewModel(
+            steamRepository = createMockSteamRepository(),
+            sessionStorage = InMemorySessionStorage(),
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.openGogWebLogin()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showGogWebLoginDialog)
+
+        // Done with no GOG session cookie: the view closes and the reason is on the screen, not
+        // hidden behind a dialog that stays open.
+        vm.reportGogWebLoginError("GOG has not finished signing you in yet.")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showGogWebLoginDialog)
+        assertEquals("GOG has not finished signing you in yet.", vm.uiState.value.errorMessage)
+
+        collectJob.cancel()
+    }
+
+    @Test
     fun steamOpenIdLoginVerifiesSyncsAndSortsLibrary() = runTest(testDispatcher) {
         val storage = InMemorySessionStorage()
         val vm = LibrarySyncViewModel(
@@ -476,6 +521,80 @@ class LibrarySyncViewModelTest {
 
         assertEquals("Robin", vm.uiState.value.steamSession?.personaName)
         assertEquals(3, vm.uiState.value.filteredGames.size)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun ubisoftCardShowsTheAvatarAndNameTheRepositoryResolved() = runTest(testDispatcher) {
+        val storage = InMemorySessionStorage(
+            PersistedAppState(
+                ubisoftSession = UbisoftSession(
+                    userId = "u-1",
+                    profileId = "profile-1",
+                    nameOnPlatform = "Seif",
+                    ticket = "ticket",
+                    avatarUrl = "https://example.com/avatar.png",
+                ),
+            ),
+        )
+        val vm = LibrarySyncViewModel(
+            steamRepository = createMockSteamRepository(),
+            sessionStorage = storage,
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        val ubisoft = vm.uiState.value.connections.first { it.platform == GamePlatform.UBISOFT }
+        assertTrue(ubisoft.isConnected)
+        assertEquals("Seif", ubisoft.accountHandle)
+        assertEquals("https://example.com/avatar.png", ubisoft.avatarUrl)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun gogDoneFromTheWebViewClosesTheViewAndKeepsTheSession() = runTest(testDispatcher) {
+        // Done is tapped inside the GOG web view, which covers the whole screen. If the view stays
+        // open, the sign-in runs behind it and the button looks dead. This pins the view closing.
+        // The engine runs on the test dispatcher like the Steam one, otherwise the response lands
+        // outside advanceUntilIdle() and the test fails for timing rather than for behaviour.
+        val gogEngine = MockEngine(
+            MockEngineConfig().apply {
+                dispatcher = testDispatcher
+                addHandler {
+                    respond(
+                        content = """{"isLoggedIn":true,"userId":"42","username":"Seif"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType,
+                            ContentType.Application.Json.toString(),
+                        ),
+                    )
+                }
+            },
+        )
+        val gogClient = HttpClient(gogEngine) {
+            configureLibrarySyncClient()
+        }
+        val vm = LibrarySyncViewModel(
+            steamRepository = createMockSteamRepository(),
+            gogRepository = GogRepository(gogClient),
+            sessionStorage = InMemorySessionStorage(),
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.openGogWebLogin()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showGogWebLoginDialog)
+
+        vm.completeGogLogin("gog-al=session-token")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showGogWebLoginDialog)
+        assertFalse(vm.uiState.value.showGogLoginDialog)
+        assertEquals("Seif", vm.uiState.value.gogSession?.username)
 
         collectJob.cancel()
     }

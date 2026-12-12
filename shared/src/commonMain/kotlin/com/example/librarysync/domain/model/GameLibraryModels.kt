@@ -32,13 +32,17 @@ enum class GamePlatform(
         id = "ea",
         displayName = "EA App",
         shortName = "EA",
-        isSupported = false,
+        // An experiment, and the only EA route that ships no secret: sign in on EA's own page in
+        // the app's browser view, because EA has no endpoint that takes an email and a password
+        // and refuses every token request without their client identity. The card reports what
+        // EA's page actually left behind, and no library is read on a guess.
+        isSupported = true,
     ),
     UBISOFT(
         id = "ubisoft",
         displayName = "Ubisoft Connect",
         shortName = "Ubisoft",
-        isSupported = false,
+        isSupported = true,
     );
 
     companion object {
@@ -68,6 +72,9 @@ data class Game(
     val platforms: List<GamePlatform>,
     val playtimeMinutes: Int,
     val recentPlaytimeMinutes: Int = 0,
+    // False when the platform does not report playtime at all (GOG), so the UI can say so
+    // instead of showing a confident "0m".
+    val playtimeKnown: Boolean = true,
     val lastPlayedLabel: String,
     val lastPlayedEpochOrder: Long,
     val steamAppId: Int? = null,
@@ -78,6 +85,8 @@ data class Game(
     val totalAchievementsOverride: Int? = null,
     val isAchievementsLoading: Boolean = false,
     val achievementsLoaded: Boolean = false,
+    // What each achievement route answered, shown while the per-row state is unknown.
+    val achievementStateDebug: String? = null,
     val coverUrl: String? = null,
     val coverResolved: Boolean = false,
     val iconUrl: String? = null,
@@ -108,7 +117,7 @@ data class Game(
         get() = totalAchievementsCount > 0 && unlockedAchievementsCount == totalAchievementsCount
 
     val formattedPlaytime: String
-        get() = formatMinutes(playtimeMinutes)
+        get() = if (playtimeKnown) formatMinutes(playtimeMinutes) else "\u2014"
 
     val formattedRecentPlaytime: String
         get() = if (recentPlaytimeMinutes <= 0) "0m" else formatMinutes(recentPlaytimeMinutes)
@@ -132,8 +141,39 @@ data class GogSession(
     val avatarUrl: String? = null,
     val accessToken: String? = null,
     val refreshToken: String? = null,
+    // The gog.com web session cookies from the in-app sign-in. GOG has no OAuth client for
+    // third-party apps, so this session is what authorizes the library calls.
+    val cookies: String? = null,
     val lastSyncedLabel: String? = null,
 )
+
+/**
+ * What the EA experiment managed to keep. It is deliberately small: a token if the page handed one
+ * over, and the identity EA reported for it. No library, no playtime, no achievements until EA
+ * lets an outside app read them.
+ */
+@Serializable
+data class EaSession(
+    val accessToken: String = "",
+    val pid: String = "",
+    val personaId: String = "",
+    val displayName: String? = null,
+    val avatarUrl: String? = null,
+    val lastSyncedLabel: String? = null,
+)
+
+@Serializable
+data class UbisoftSession(
+    val userId: String,
+    val profileId: String,
+    val nameOnPlatform: String,
+    val ticket: String,
+    val sessionId: String = "",
+    val rememberMeTicket: String? = null,
+    val avatarUrl: String? = null,
+    val lastSyncedLabel: String? = null,
+)
+
 
 data class SteamLoginResult(
     val steamId64: String,
@@ -204,4 +244,6 @@ data class PlatformConnection(
     val avatarUrl: String? = null,
     val lastSyncedLabel: String? = null,
     val isSyncing: Boolean = false,
+    // Shown under the card while a platform's fetch is worth explaining (GOG).
+    val diagnostics: String? = null,
 )

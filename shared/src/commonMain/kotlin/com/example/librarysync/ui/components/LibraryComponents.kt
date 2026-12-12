@@ -307,6 +307,7 @@ fun ExpressiveGameCard(
                     game = game,
                     modifier = Modifier.fillMaxSize(),
                     compact = false,
+                    onCoverError = onCoverError,
                 )
 
                 // Soft bottom blend into card body
@@ -460,7 +461,7 @@ fun ExpressiveGameCard(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "No Steam achievements",
+                            text = noAchievementsLabel(game),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         )
@@ -506,6 +507,7 @@ fun CompactGameRow(
                     .width(136.dp)
                     .height(84.dp)
                     .clip(MaterialTheme.shapes.medium),
+                onCoverError = onCoverError,
             )
 
             Column(
@@ -577,7 +579,7 @@ fun CompactGameRow(
                     }
                 } else {
                     Text(
-                        text = "No Steam achievements",
+                        text = noAchievementsLabel(game),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                     )

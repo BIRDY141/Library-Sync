@@ -1,6 +1,7 @@
 package com.example.librarysync.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -68,7 +71,9 @@ import com.example.librarysync.domain.model.GamePlatform
 import com.example.librarysync.domain.model.LibraryViewMode
 import com.example.librarysync.domain.model.PlatformConnection
 import com.example.librarysync.ui.LibraryUiState
+import com.example.librarysync.ui.components.LocalOnlyDisclaimer
 import com.example.librarysync.ui.components.PlatformIcon
+import com.example.librarysync.ui.components.cardFailureLine
 import com.example.librarysync.ui.theme.ThemeMode
 import com.example.librarysync.utils.BackHandler
 
@@ -81,6 +86,9 @@ fun SettingsScreen(
     onSetDynamicColor: (Boolean) -> Unit,
     onSetCompactMode: (Boolean) -> Unit,
     onOpenSteamLogin: () -> Unit,
+    onOpenGogLogin: () -> Unit,
+    onOpenUbisoftLogin: () -> Unit,
+    onOpenEaLogin: () -> Unit,
     onUpdateSteamApiKey: (String) -> Unit,
     onSyncPlatform: (GamePlatform) -> Unit,
     onSyncAll: () -> Unit,
@@ -204,6 +212,10 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "local-only-note") {
+                LocalOnlyDisclaimer("the services you connect")
+            }
+
             items(state.connections, key = { it.platform.id }) { connection ->
                 val count = state.platformGameCounts[connection.platform] ?: 0
                 PlatformConnectionCard(
@@ -211,7 +223,14 @@ fun SettingsScreen(
                     gameCount = count,
                     hasApiKey = !state.steamSession?.apiKey.isNullOrBlank(),
                     onSync = { onSyncPlatform(connection.platform) },
-                    onConnect = onOpenSteamLogin,
+                    onConnect = {
+                        when (connection.platform) {
+                            GamePlatform.GOG -> onOpenGogLogin()
+                            GamePlatform.UBISOFT -> onOpenUbisoftLogin()
+                            GamePlatform.EA -> onOpenEaLogin()
+                            else -> onOpenSteamLogin()
+                        }
+                    },
                     onConfigureApiKey = { showApiKeyDialog = true },
                     onDisconnect = { onDisconnectPlatform(connection.platform) },
                 )
@@ -352,6 +371,25 @@ private fun PlatformConnectionCard(
 ) {
     val platform = connection.platform
     val avatarShape = MaterialShapes.Cookie7Sided.toShape()
+    var showDetails by remember { mutableStateOf(false) }
+
+    if (showDetails) {
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text(platform.displayName) },
+            text = {
+                Text(
+                    text = connection.diagnostics?.takeIf { it.isNotBlank() }
+                        ?: "No sync details yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showDetails = false }) { Text("Close") }
+            },
+        )
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -412,16 +450,30 @@ private fun PlatformConnectionCard(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // weight(1f) matters: without it this column is measured at its narrowest and
+                    // the service name wraps one character per line, with the diagnostics text
+                    // eating the rest of the row.
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
                             text = platform.displayName,
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (connection.isConnected) {
                                 "${connection.accountHandle} • $gameCount games"
                             } else if (platform == GamePlatform.STEAM) {
                                 "Sign in via Steam OpenID 2.0"
+                            } else if (platform == GamePlatform.GOG) {
+                                "Sign in with your GOG account"
+                            } else if (platform == GamePlatform.UBISOFT) {
+                                "Sign in with your Ubisoft account"
+                            } else if (platform == GamePlatform.EA) {
+                                "Sign in on EA's own page in the app"
                             } else {
                                 "Not connected yet"
                             },
@@ -437,6 +489,7 @@ private fun PlatformConnectionCard(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.clickable { showDetails = true },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -459,41 +512,62 @@ private fun PlatformConnectionCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (connection.isConnected) {
-                    FilledTonalButton(
-                        onClick = onSync,
-                        enabled = !connection.isSyncing,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sync")
-                    }
+            // A short human line only when the last sync failed. The raw HTTP line is debugging
+            // detail and lives behind a tap on the status chip.
+            cardFailureLine(connection.diagnostics)?.let { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
-                    OutlinedButton(
-                        onClick = onConfigureApiKey,
-                        enabled = !connection.isSyncing,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (hasApiKey) "API Key ✓" else "API Key")
+            if (connection.isConnected) {
+                // Sync on its own full-width row. Three buttons sharing one row squeezed Steam's
+                // Sync down to a vertical pill that read "S y n c", one letter per line.
+                FilledTonalButton(
+                    onClick = onSync,
+                    enabled = !connection.isSyncing,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Sync", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (platform == GamePlatform.STEAM) {
+                        OutlinedButton(
+                            onClick = onConfigureApiKey,
+                            enabled = !connection.isSyncing,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (hasApiKey) "API Key ✓" else "API Key",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     OutlinedButton(
                         onClick = onDisconnect,
                         enabled = !connection.isSyncing,
+                        modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
@@ -504,15 +578,25 @@ private fun PlatformConnectionCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Unlink")
+                        Text("Unlink", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                } else {
-                    // Only Steam has a sign-in flow. The other platforms are listed so the
-                    // library is honest about what it supports, not to fake a connection.
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Steam and GOG both have a sign-in flow. The remaining platforms are
+                    // listed so the library is honest about what it supports, not to fake a
+                    // connection.
+                    val canSignIn = platform == GamePlatform.STEAM ||
+                        platform == GamePlatform.GOG ||
+                        platform == GamePlatform.UBISOFT ||
+                        platform == GamePlatform.EA
                     Button(
                         onClick = onConnect,
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = platform == GamePlatform.STEAM,
+                        enabled = canSignIn,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddLink,
@@ -520,7 +604,15 @@ private fun PlatformConnectionCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(if (platform == GamePlatform.STEAM) "Sign in with Steam" else "Coming soon")
+                        Text(
+                            when (platform) {
+                                GamePlatform.STEAM -> "Sign in with Steam"
+                                GamePlatform.GOG -> "Sign in with GOG"
+                                GamePlatform.UBISOFT -> "Sign in with Ubisoft"
+                                GamePlatform.EA -> "Try signing in with EA"
+                                else -> "Coming soon"
+                            },
+                        )
                     }
                 }
             }

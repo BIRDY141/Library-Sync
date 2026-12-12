@@ -242,7 +242,8 @@ actual fun SteamLoginDialog(
 
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                     if (consoleMessage != null) {
-                        val msg = "${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                        val msg = redactSecrets(consoleMessage.message().orEmpty()) +
+                            " (" + safeUrl(consoleMessage.sourceId()) + ":" + consoleMessage.lineNumber() + ")"
                         if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                             Log.w(TAG, "JS Error: $msg")
                         } else {
@@ -319,7 +320,7 @@ actual fun SteamLoginDialog(
                     if (hasSteamToken && isCommunityPage && !isOpenIdOrLogin &&
                         redirectedAfterLoginRef.compareAndSet(false, true)
                     ) {
-                        Log.d(TAG, "Authenticated cookie detected on $activeUrl; redirecting back to OpenID flow")
+                        Log.d(TAG, "Authenticated cookie detected on " + safeUrl(activeUrl) + "; redirecting back to OpenID flow")
                         view?.loadUrl(openIdUrl)
                     }
                 }
@@ -399,7 +400,7 @@ actual fun SteamLoginDialog(
                         title = {
                             Column {
                                 Text(
-                                    text = "Sign in with Steam",
+                                    text = "Connect Steam",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),

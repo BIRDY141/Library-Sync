@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -299,11 +300,11 @@ fun LibraryScreen(
                 connectedCount == 0 -> {
                     item(key = "no-connections") {
                         EmptyLibraryState(
-                            title = "Connect your Steam library",
-                            subtitle = "Sign in with Steam to pull your real owned games, playtime, cover art, and achievements.",
-                            actionLabel = "Sign in with Steam",
-                            showSteamIcon = true,
-                            onAction = onOpenSteamLogin,
+                            title = "Connect your game accounts",
+                            subtitle = "Pick a service and connect it to pull your owned games, playtime, cover art and achievements.",
+                            actionLabel = "Connect your accounts",
+                            showSteamIcon = false,
+                            onAction = onOpenSettings,
                         )
                     }
                 }
@@ -311,8 +312,8 @@ fun LibraryScreen(
                 state.allGames.isEmpty() -> {
                     item(key = "empty-account") {
                         EmptyLibraryState(
-                            title = "No Steam games found",
-                            subtitle = "Make sure your Steam Game Details privacy is accessible or add a Steam Web API Key in Settings.",
+                            title = "No games found",
+                            subtitle = "Check that the connected services can see your library, or add a Steam Web API Key in Settings.",
                             actionLabel = "Open Settings",
                             onAction = onOpenSettings,
                         )
@@ -389,10 +390,10 @@ private fun EmptyLibraryState(
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    PlatformIcon(
-                        platform = GamePlatform.STEAM,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(32.dp),
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp),
                     )
                 }
             }
