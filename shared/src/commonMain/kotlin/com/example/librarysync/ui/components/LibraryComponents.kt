@@ -473,7 +473,7 @@ fun ExpressiveGameCard(
                             wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
                         )
                     }
-                } else {
+                } else if (achievementsLine(game).isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -295,7 +295,10 @@ class UbisoftRepository(
             statscardWithStats++
             return first.stats
         }
-        if (first.status in 200..299) {
+        // 412 is Ubisoft's "no stats for this space": the same answer this app already treated as
+        // an absent playtime before the achievements work. It is not a failure, and asking again
+        // cannot change it.
+        if (first.status in 200..299 || first.status == 412) {
             statscardEmpty++
             return emptyList()
         }
@@ -309,7 +312,7 @@ class UbisoftRepository(
                 statscardWithStats++
                 return second.stats
             }
-            if (second.status in 200..299) {
+            if (second.status in 200..299 || second.status == 412) {
                 statscardEmpty++
                 return emptyList()
             }

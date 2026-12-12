@@ -71,5 +71,8 @@ fun showsAchievements(game: Game): Boolean = game.platforms.firstOrNull() != Gam
 fun achievementsLine(game: Game): String = when {
     game.unlockedAchievementsOverride != null -> game.unlockedAchievementsOverride.toString() +
         if (game.unlockedAchievementsOverride == 1) " achievement unlocked" else " achievements unlocked"
+    // A service that reports a count for some games and none for others is quiet on the rest: a
+    // card that says "no achievements" on nine games reads as broken, not as absent.
+    game.platforms.firstOrNull() == GamePlatform.UBISOFT -> ""
     else -> noAchievementsLabel(game)
 }

@@ -243,20 +243,20 @@ fun GameDetailBottomSheet(
                                 )
                             }
                             Text(
-                                text = if (game.totalAchievementsCount > 0) {
-                                    "${game.unlockedAchievementsCount} / ${game.totalAchievementsCount}"
-                                } else {
-                                    "${game.unlockedAchievementsCount} unlocked"
+                                text = when {
+                                    game.totalAchievementsCount > 0 ->
+                                        "${game.unlockedAchievementsCount} / ${game.totalAchievementsCount}"
+                                    game.unlockedAchievementsOverride != null ->
+                                        "${game.unlockedAchievementsCount} unlocked"
+                                    else -> "\u2014"
                                 },
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(
-                                text = if (game.totalAchievementsCount > 0) {
-                                    "${game.achievementPercentInt}% unlocked"
-                                } else if (game.unlockedAchievementsOverride != null) {
-                                    "Count only"
-                                } else {
-                                    "None tracked"
+                                text = when {
+                                    game.totalAchievementsCount > 0 -> "${game.achievementPercentInt}% unlocked"
+                                    game.unlockedAchievementsOverride != null -> "Count only"
+                                    else -> "Not tracked"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
