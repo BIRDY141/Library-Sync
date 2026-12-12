@@ -50,22 +50,40 @@ fun cardFailureLine(diagnostics: String?): String? {
 }
 
 /**
- * GOG's API exposes neither playtime nor achievements to a third-party client: playtime lives in
- * Galaxy's own database on the desktop, and the achievements endpoint answers "OAuth2
- * authentication required" without Galaxy's client secret. An empty slot on the card would claim
- * something is missing, so the GOG card does not show the two slots at all.
+ * Which slots a card may draw. GOG's figures come from the profile page the site itself renders
+ * for the signed-in account, so they appear when that page has them; Ubisoft's account has no
+ * play-time field and no trustworthy achievement count, so its card shows neither slot.
  */
 fun showsPlaytime(game: Game): Boolean = when (game.platforms.firstOrNull()) {
-    // GOG keeps playtime in Galaxy's own database, and Ubisoft's account has no play-time field at
-    // either of its endpoints. Both are closed: no slot, and no claim about their side.
-    GamePlatform.GOG, GamePlatform.UBISOFT -> false
+    // GOG's profile page carries a playtime for the games it has figures for. A game with none
+    // keeps the slot off rather than showing a confident zero.
+    GamePlatform.GOG -> game.playtimeKnown && game.playtimeMinutes > 0
+    // Ubisoft's account has no play-time field at either of its endpoints: no slot, no claim.
+    GamePlatform.UBISOFT -> false
     else -> true
 }
 
-fun showsAchievements(game: Game): Boolean =
-    game.platforms.firstOrNull() != GamePlatform.GOG &&
-        // Ubisoft's only achievements stat carries no count, so it has nothing to show.
-        game.platforms.firstOrNull() != GamePlatform.UBISOFT
+fun showsAchievements(game: Game): Boolean = when (game.platforms.firstOrNull()) {
+    // GOG reports how much of a game's achievements are unlocked, never how many exist, so the
+    // slot appears once its own percentage is in hand.
+    GamePlatform.GOG -> game.hasAchievementFigure
+    // Ubisoft's only achievements stat carries no count, so it has nothing to show.
+    GamePlatform.UBISOFT -> false
+    else -> true
+}
+
+/** True when there is a figure to draw: exact counts, or a service's own percentage. */
+fun hasAchievementFigure(game: Game): Boolean = showsAchievements(game) && game.hasAchievementFigure
+
+/** The number on the right of an achievement bar, in whatever shape the service reports. */
+fun achievementFigureLabel(game: Game): String =
+    if (game.totalAchievementsCount > 0) {
+        "${game.unlockedAchievementsCount} / ${game.totalAchievementsCount} (${game.achievementPercentInt}%)"
+    } else if (game.hasAchievementPercentOnly) {
+        "${game.achievementPercentInt}%"
+    } else {
+        ""
+    }
 
 /**
  * What a card says about achievements when there is no total to draw a bar from. Ubisoft reports

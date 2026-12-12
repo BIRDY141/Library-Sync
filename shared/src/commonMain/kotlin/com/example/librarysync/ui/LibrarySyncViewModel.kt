@@ -1169,6 +1169,17 @@ class LibrarySyncViewModel(
     fun openGameDetail(gameId: String) {
         selectedGameIdFlow.value = gameId
         val game = gamesFlow.value.find { it.id == gameId } ?: return
+
+        // GOG's rows come from the profile page the site serves for one game, so they are asked
+        // for when the sheet opens rather than for the whole library at sync time.
+        if (GamePlatform.GOG in game.platforms) {
+            val gogSession = gogSessionFlow.value ?: return
+            if (game.achievementsLoaded || game.isAchievementsLoading) return
+            val productId = game.id.removePrefix("gog-").toLongOrNull() ?: return
+            viewModelScope.launch { loadGogAchievements(gameId, productId, gogSession) }
+            return
+        }
+
         val session = steamSessionFlow.value ?: return
         val appId = game.steamAppId ?: return
 
@@ -1238,6 +1249,59 @@ class LibrarySyncViewModel(
                 },
             )
         }
+    }
+
+    /**
+     * Fills one GOG game's achievement rows from the profile page, which is where the site itself
+     * gets them. The card keeps GOG's own percentage until this arrives.
+     */
+    private suspend fun loadGogAchievements(gameId: String, productId: Long, session: GogSession) {
+        gamesFlow.update { list ->
+            list.map { if (it.id == gameId) it.copy(isAchievementsLoading = true) else it }
+        }
+
+        gogRepository.fetchGameAchievements(session, productId).fold(
+            onSuccess = { page ->
+                val unlocked = page.achievements.count { it.unlocked }
+                gamesFlow.update { list ->
+                    list.map { item ->
+                        if (item.id != gameId) return@map item
+                        val hasRows = page.achievements.isNotEmpty()
+                        item.copy(
+                            achievements = page.achievements,
+                            unlockedAchievementsOverride = if (hasRows) unlocked else item.unlockedAchievementsOverride,
+                            totalAchievementsOverride = if (hasRows) page.achievements.size else item.totalAchievementsOverride,
+                            isAchievementsLoading = false,
+                            // Keep it false when the page carried no rows, so opening the sheet
+                            // again retries instead of caching an empty list for the session.
+                            achievementsLoaded = hasRows,
+                            achievementStateDebug = page.note.ifBlank {
+                                if (hasRows) "" else "no rows on the profile page"
+                            }.ifBlank { null },
+                        )
+                    }
+                }
+                persistCurrentState()
+            },
+            onFailure = { error ->
+                gamesFlow.update { list ->
+                    list.map { item ->
+                        if (item.id == gameId) {
+                            item.copy(
+                                isAchievementsLoading = false,
+                                achievementsLoaded = false,
+                                achievementStateDebug = error.message ?: "request failed",
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                }
+                if (error is GogSessionExpiredException) {
+                    errorMessageFlow.value = error.message
+                }
+            },
+        )
     }
 
     fun closeGameDetail() {

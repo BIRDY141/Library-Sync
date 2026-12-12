@@ -75,6 +75,9 @@ data class Game(
     // False when the platform does not report playtime at all (GOG), so the UI can say so
     // instead of showing a confident "0m".
     val playtimeKnown: Boolean = true,
+    // False when the service reports no "recent" window at all (GOG), so the detail sheet does
+    // not show a confident "0m recent".
+    val recentPlaytimeKnown: Boolean = true,
     val lastPlayedLabel: String,
     val lastPlayedEpochOrder: Long,
     val steamAppId: Int? = null,
@@ -83,6 +86,9 @@ data class Game(
     val achievements: List<Achievement> = emptyList(),
     val unlockedAchievementsOverride: Int? = null,
     val totalAchievementsOverride: Int? = null,
+    // A service that reports how much of a game's achievements are unlocked but never how many
+    // exist (GOG). Its own percentage, not a count worked out from one.
+    val achievementPercentOverride: Int? = null,
     val isAchievementsLoading: Boolean = false,
     val achievementsLoaded: Boolean = false,
     // What each achievement route answered, shown while the per-row state is unknown.
@@ -107,11 +113,31 @@ data class Game(
         }
 
     val achievementProgress: Float
-        get() = if (totalAchievementsCount == 0) 0f
-        else (unlockedAchievementsCount.toFloat() / totalAchievementsCount.toFloat()).coerceIn(0f, 1f)
+        get() = when {
+            totalAchievementsCount > 0 ->
+                (unlockedAchievementsCount.toFloat() / totalAchievementsCount.toFloat())
+                    .coerceIn(0f, 1f)
+            achievementPercentOverride != null ->
+                (achievementPercentOverride.toFloat() / 100f).coerceIn(0f, 1f)
+            else -> 0f
+        }
 
     val achievementPercentInt: Int
-        get() = (achievementProgress * 100f).roundToInt()
+        get() = if (totalAchievementsCount > 0) {
+            (achievementProgress * 100f).roundToInt()
+        } else {
+            achievementPercentOverride ?: 0
+        }
+
+    /** True when the only achievement figure is a percentage: no counts, no rows. */
+    val hasAchievementPercentOnly: Boolean
+        get() = totalAchievementsCount == 0 && achievementPercentOverride != null
+
+    /** True when there is any achievement figure worth drawing a bar from. */
+    val hasAchievementFigure: Boolean
+        get() = totalAchievementsCount > 0 ||
+            (unlockedAchievementsOverride != null && totalAchievementsCount == 0) ||
+            achievementPercentOverride != null
 
     val isPerfected: Boolean
         get() = totalAchievementsCount > 0 && unlockedAchievementsCount == totalAchievementsCount

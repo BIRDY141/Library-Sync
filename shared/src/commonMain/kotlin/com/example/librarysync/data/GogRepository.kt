@@ -1,8 +1,10 @@
 package com.example.librarysync.data
 
+import com.example.librarysync.domain.model.Achievement
 import com.example.librarysync.domain.model.Game
 import com.example.librarysync.domain.model.GamePlatform
 import com.example.librarysync.domain.model.GogSession
+import com.example.librarysync.domain.model.formatRelativeEpochSeconds
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -11,8 +13,27 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+
+/** The parser the mapping helpers use; the repository keeps its own copy for its requests. */
+private val gogJsonParser = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+}
+
+/** Reads a JSON string field without failing on a null literal. */
+private fun JsonPrimitive.contentOrNullValue(): String? =
+    runCatching { content }.getOrNull()?.takeIf { it != "null" }
 
 /** The GOG session we keep is the web session itself: cookies from the in-app sign-in. */
 class GogSessionExpiredException : Exception(
@@ -82,6 +103,37 @@ data class GogAccount(
     val username: String,
 )
 
+/** One game's figures from the profile page: playtime, GOG's percentage, last session. */
+data class GogGameStats(
+    val playtimeMinutes: Int,
+    val achievementsPercent: Int?,
+    val lastSessionEpochSeconds: Long?,
+    val achievementSupport: Boolean = false,
+)
+
+/** Everything the profile stats route gave back, with what it answered for the status line. */
+data class GogProfileStats(
+    val byId: Map<Long, GogGameStats>,
+    val status: Int,
+    val reason: String,
+) {
+    fun describe(): String {
+        if (byId.isEmpty()) {
+            return "profile stats: " + (reason.ifBlank { "no figures" })
+        }
+        val withPlaytime = byId.values.count { it.playtimeMinutes > 0 }
+        val withAchievements = byId.values.count { it.achievementSupport && it.achievementsPercent != null }
+        return "profile stats HTTP " + status + ": playtime on " + withPlaytime +
+            " of " + byId.size + ", achievements on " + withAchievements
+    }
+}
+
+/** The achievement rows for one game, and why there are none when there are none. */
+data class GogAchievementPage(
+    val achievements: List<Achievement>,
+    val note: String,
+)
+
 /**
  * Reads the signed-in user's GOG library.
  *
@@ -132,12 +184,123 @@ class GogRepository(
                 addAll(fetchProductPage(cookies, page).products)
             }
         }
-        lastSyncDiagnostics = first.diagnostics + ", items " + products.size
-
-        products
+        val playable = products
             .filterNot { it.isMovie || it.id <= 0L }
             .distinctBy { it.id }
-            .map { it.toGame(existingFavorites) }
+
+        // Playtime and achievement progress live on the public profile the site itself renders
+        // (/u/<user>/games/stats), which the web session authorizes. A failure here never fails
+        // the library: no figure is shown rather than a made-up one.
+        val profileStats = fetchProfileStats(cookies, session.username, playable)
+
+        lastSyncDiagnostics = first.diagnostics +
+            ", items " + products.size +
+            "; " + profileStats.describe()
+
+        val nowEpochSeconds = currentEpochSeconds()
+        playable.map { product ->
+            product.toGame(existingFavorites, profileStats.byId[product.id], nowEpochSeconds)
+        }
+    }
+
+    /**
+     * The signed-in account's own per-game figures, from the page the site renders for a profile:
+     * playtime in minutes, GOG's own achievement percentage, and the last session.
+     */
+    suspend fun fetchProfileStats(
+        cookies: String,
+        username: String,
+        games: List<GogProductDto>,
+    ): GogProfileStats {
+        val byId = mutableMapOf<Long, GogGameStats>()
+        var status = 0
+        var reason = ""
+        var page = 1
+        var pages = 1
+        while (page <= pages && page <= MAX_STATS_PAGES) {
+            val url = buildProfileStatsUrl(username, page)
+            val response = try {
+                get(url, cookies)
+            } catch (error: Throwable) {
+                return GogProfileStats(byId, status, "request failed: " + (error.message ?: "unknown"))
+            }
+            status = response.status.value
+            val body = response.bodyAsText()
+            if (status !in 200..299 || body.trimStart().startsWith("<")) {
+                // A private or missing profile answers with the login page or a 404. Nothing is
+                // guessed from it: the games keep no playtime and no achievement figure.
+                reason = if (status in 200..299) "answered HTML" else "HTTP $status"
+                return GogProfileStats(byId, status, reason)
+            }
+            val parsed = parseProfileStatsPage(body)
+                ?: return GogProfileStats(byId, status, "unparsable body")
+            pages = parsed.pages
+            byId.putAll(parsed.stats)
+            page++
+        }
+        return GogProfileStats(byId, status, reason)
+    }
+
+    /**
+     * The achievement rows for one game, from the profile page the site serves for it. The page
+     * embeds them as JSON in `window.profilesData.achievements`, which is what its own script
+     * renders, so the rows are GOG's and not a reconstruction.
+     */
+    suspend fun fetchGameAchievements(
+        session: GogSession,
+        productId: Long,
+    ): Result<GogAchievementPage> = runCatching {
+        val cookies = session.cookies?.takeIf { it.isNotBlank() } ?: throw GogSessionExpiredException()
+        val url = buildProfileGameUrl(session.username, productId)
+        val response = get(url, cookies, accept = "text/html")
+        if (response.status.value !in 200..299) {
+            if (response.status.value in 300..399) throw GogSessionExpiredException()
+            throw Exception("GOG answered HTTP " + response.status.value + " for this game.")
+        }
+        val html = response.bodyAsText()
+        if (html.trimStart().startsWith("{")) throw GogSessionExpiredException()
+        parseAchievementsPage(html, session.accountId)
+    }
+
+    /** One page of the profile stats payload: how many pages there are, and the figures on it. */
+    data class GogStatsPage(val pages: Int, val stats: Map<Long, GogGameStats>)
+
+    /** Reads one page of `/u/<user>/games/stats`. Null when the body is not that payload. */
+    fun parseProfileStatsPage(body: String): GogStatsPage? {
+        val root = runCatching { gogJsonParser.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: return null
+        val pages = (root["pages"] as? JsonPrimitive)?.intOrNull ?: 1
+        val items = ((root["_embedded"] as? JsonObject)?.get("items") as? JsonArray).orEmpty()
+        val stats = mutableMapOf<Long, GogGameStats>()
+        for (element in items) {
+            val item = element as? JsonObject ?: continue
+            val game = item["game"] as? JsonObject ?: continue
+            val gameId = (game["id"] as? JsonPrimitive)?.contentOrNullValue()?.toLongOrNull() ?: continue
+            val supportsAchievements =
+                (game["achievementSupport"] as? JsonPrimitive)?.booleanOrNull == true
+            val figures = parseGameStats(item["stats"]) ?: continue
+            stats[gameId] = figures.copy(achievementSupport = supportsAchievements)
+        }
+        return GogStatsPage(pages, stats)
+    }
+
+    private fun parseGameStats(element: JsonElement?): GogGameStats? {
+        val entry = when (element) {
+            // Keyed by user id when the profile carries figures.
+            is JsonObject -> element.values.firstOrNull { it is JsonObject } as? JsonObject
+            // An empty list is how "nothing recorded for this game" arrives.
+            is JsonArray -> element.firstOrNull() as? JsonObject
+            else -> null
+        } ?: return null
+        val playtime = (entry["playtime"] as? JsonPrimitive)?.intOrNull
+        val percent = (entry["achievementsPercentage"] as? JsonPrimitive)?.intOrNull
+        val lastSession = (entry["lastSession"] as? JsonPrimitive)?.contentOrNullValue()
+        if (playtime == null && percent == null && lastSession.isNullOrBlank()) return null
+        return GogGameStats(
+            playtimeMinutes = playtime ?: 0,
+            achievementsPercent = percent,
+            lastSessionEpochSeconds = parseIsoEpochSeconds(lastSession),
+        )
     }
 
     private suspend fun fetchProductPage(cookies: String, page: Int): GogFilteredProductsDto {
@@ -166,10 +329,14 @@ class GogRepository(
         return "HTTP $status, first item fields: $keys"
     }
 
-    private suspend fun get(url: String, cookies: String): HttpResponse =
+    private suspend fun get(
+        url: String,
+        cookies: String,
+        accept: String = "application/json",
+    ): HttpResponse =
         client.get(url) {
             header("Cookie", cookies)
-            header("Accept", "application/json")
+            header("Accept", accept)
             header(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0 Mobile Safari/537.36",
@@ -193,23 +360,217 @@ class GogRepository(
     companion object {
         private const val MAX_PAGES = 40
 
+        // The profile serves 50 games a page; this caps the walk at 500 games.
+        private const val MAX_STATS_PAGES = 10
+
         /** Turns one GOG product into the app's own Game row. */
-        fun GogProductDto.toGame(existingFavorites: Set<String>): Game {
+        fun GogProductDto.toGame(
+            existingFavorites: Set<String>,
+            stats: GogGameStats?,
+            nowEpochSeconds: Long,
+        ): Game {
             val gameId = "gog-$id"
+            val playtime = stats?.playtimeMinutes ?: 0
+            val lastSession = stats?.lastSessionEpochSeconds
             return Game(
                 id = gameId,
                 title = title.ifBlank { "GOG game $id" },
                 platforms = listOf(GamePlatform.GOG),
-                // GOG does not expose playtime or last played through these endpoints.
-                playtimeMinutes = 0,
-                playtimeKnown = false,
+                // From the profile page GOG serves for the signed-in account. A game with no
+                // figures there keeps playtimeKnown false, so no confident "0m" is invented.
+                playtimeMinutes = playtime,
+                playtimeKnown = stats != null,
+                // GOG publishes a total and a last session, never a "recent" window.
                 recentPlaytimeMinutes = 0,
-                lastPlayedLabel = "Not tracked by GOG",
-                lastPlayedEpochOrder = 0L,
+                recentPlaytimeKnown = false,
+                lastPlayedLabel = lastSession
+                    ?.takeIf { it > 0L }
+                    ?.let { formatRelativeEpochSeconds(it, nowEpochSeconds) }
+                    .orEmpty(),
+                lastPlayedEpochOrder = lastSession ?: 0L,
                 genres = listOfNotNull(category?.takeIf { it.isNotBlank() }),
                 coverUrl = coverUrlFor(coverSource),
                 isFavorite = gameId in existingFavorites,
+                // GOG reports a percentage of a game's achievements, never the counts, so this
+                // is its own figure rather than a number worked out from one.
+                achievementPercentOverride = stats?.achievementsPercent
+                    ?.takeIf { stats.achievementSupport }
+                    ?.coerceIn(0, 100),
             )
+        }
+
+        fun buildProfileStatsUrl(username: String, page: Int): String =
+            "https://www.gog.com/u/" + encodePathSegment(username) +
+                "/games/stats?sort=title&order=asc&page=" + page
+
+        fun buildProfileGameUrl(username: String, productId: Long): String =
+            "https://www.gog.com/u/" + encodePathSegment(username) + "/game/" + productId
+
+        private fun encodePathSegment(value: String): String = buildString {
+            for (char in value) {
+                if (char.isLetterOrDigit() || char == '-' || char == '_' || char == '.' || char == '~') {
+                    append(char)
+                } else {
+                    append('%')
+                    append(HEX[(char.code shr 4) and 0xF])
+                    append(HEX[char.code and 0xF])
+                }
+            }
+        }
+
+        private const val HEX = "0123456789ABCDEF"
+
+        /**
+         * Pulls the JSON array the profile page assigns to [marker] out of its HTML. The page
+         * embeds it as a plain JSON literal, so the brackets balance like JSON, strings included.
+         */
+        fun extractJsonArrayAfter(html: String, marker: String): String? {
+            val markerIndex = html.indexOf(marker)
+            if (markerIndex < 0) return null
+            var index = markerIndex + marker.length
+            while (index < html.length && html[index] != '[') {
+                if (html[index] == ';') return null
+                index++
+            }
+            if (index >= html.length) return null
+            val start = index
+            var depth = 0
+            var inString = false
+            var escaped = false
+            while (index < html.length) {
+                val char = html[index]
+                when {
+                    escaped -> escaped = false
+                    char == '\\' && inString -> escaped = true
+                    char == '"' -> inString = !inString
+                    !inString && char == '[' -> depth++
+                    !inString && char == ']' -> {
+                        depth--
+                        if (depth == 0) return html.substring(start, index + 1)
+                    }
+                }
+                index++
+            }
+            return null
+        }
+
+        /** Parses the achievement rows the profile page embeds for one game. */
+        fun parseAchievementsPage(html: String, accountId: String): GogAchievementPage {
+            val arrayText = extractJsonArrayAfter(html, "window.profilesData.achievements")
+                ?: return GogAchievementPage(emptyList(), "achievements block not found")
+            val array = runCatching {
+                gogJsonParser.parseToJsonElement(arrayText) as? JsonArray
+            }.getOrNull() ?: return GogAchievementPage(emptyList(), "achievements block unparsable")
+            val rows = array.mapNotNull { element ->
+                val entry = element as? JsonObject ?: return@mapNotNull null
+                val achievement = entry["achievement"] as? JsonObject ?: return@mapNotNull null
+                val id = (achievement["id"] as? JsonPrimitive)?.contentOrNullValue().orEmpty()
+                if (id.isBlank()) return@mapNotNull null
+                val stats = entry["stats"] as? JsonObject
+                val state = (stats?.get(accountId) as? JsonObject)
+                    ?: stats?.values?.firstOrNull { it is JsonObject } as? JsonObject
+                val unlocked = (state?.get("isUnlocked") as? JsonPrimitive)?.booleanOrNull == true
+                val unlockEpoch = (state?.get("unlockDate") as? JsonPrimitive)?.longOrNull
+                val visible = (achievement["visible"] as? JsonPrimitive)?.booleanOrNull != false
+                val name = (achievement["name"] as? JsonPrimitive)?.contentOrNullValue()
+                    .orEmpty().trim()
+                val description = (achievement["description"] as? JsonPrimitive)
+                    ?.contentOrNullValue().orEmpty().trim()
+                val rarity = (achievement["rarity"] as? JsonPrimitive)?.doubleOrNull
+                val lockedImage = (achievement["imageUrlLocked"] as? JsonPrimitive)
+                    ?.contentOrNullValue()
+                val unlockedImage = (achievement["imageUrlUnlocked"] as? JsonPrimitive)
+                    ?.contentOrNullValue()
+                // GOG hides the name of an achievement that is both secret and still locked.
+                val hidden = !visible && !unlocked
+                Achievement(
+                    id = id,
+                    title = if (hidden) "Hidden achievement" else name.ifBlank { "Achievement " + id },
+                    description = if (hidden) "" else description,
+                    unlocked = unlocked,
+                    unlockedKnown = true,
+                    unlockedAtLabel = if (unlocked && unlockEpoch != null && unlockEpoch > 0L) {
+                        formatEpochDate(unlockEpoch)
+                    } else {
+                        null
+                    },
+                    rarityPercent = rarity?.toFloat() ?: 0f,
+                    iconUrl = if (unlocked) unlockedImage ?: lockedImage else lockedImage,
+                )
+            }
+            return GogAchievementPage(rows, "")
+        }
+
+        private val ISO_PATTERN = Regex(
+            "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})?",
+        )
+
+        /** "2024-04-20T02:52:01+00:00" to epoch seconds, without pulling in a date library. */
+        fun parseIsoEpochSeconds(value: String?): Long? {
+            if (value.isNullOrBlank()) return null
+            val match = ISO_PATTERN.find(value) ?: return null
+            val (year, month, day, hour, minute, second) = match.destructured
+            val days = daysFromCivil(
+                year.toIntOrNull() ?: return null,
+                month.toIntOrNull() ?: return null,
+                day.toIntOrNull() ?: return null,
+            )
+            var seconds = days * 86_400L +
+                (hour.toLongOrNull() ?: return null) * 3600L +
+                (minute.toLongOrNull() ?: return null) * 60L +
+                (second.toLongOrNull() ?: return null)
+            val zone = match.groupValues.getOrNull(7).orEmpty()
+            if (zone.length == 6) {
+                val sign = if (zone[0] == '-') -1 else 1
+                val offsetHours = zone.substring(1, 3).toLongOrNull() ?: 0L
+                val offsetMinutes = zone.substring(4, 6).toLongOrNull() ?: 0L
+                seconds -= sign * (offsetHours * 3600L + offsetMinutes * 60L)
+            }
+            return seconds
+        }
+
+        /** Epoch seconds to "YYYY-MM-DD" in UTC. */
+        fun formatEpochDate(epochSeconds: Long): String {
+            val days = epochSeconds / 86_400L
+            var remaining = days
+            var year = 1970
+            while (true) {
+                val length = if (isLeapYear(year)) 366 else 365
+                if (remaining >= length) {
+                    remaining -= length
+                    year++
+                } else {
+                    break
+                }
+            }
+            val monthLengths = intArrayOf(
+                31,
+                if (isLeapYear(year)) 29 else 28,
+                31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+            )
+            var month = 0
+            while (month < 12 && remaining >= monthLengths[month]) {
+                remaining -= monthLengths[month]
+                month++
+            }
+            val dayOfMonth = remaining + 1
+            val monthText = (month + 1).toString().padStart(2, '0')
+            val dayText = dayOfMonth.toString().padStart(2, '0')
+            return "" + year + "-" + monthText + "-" + dayText
+        }
+
+        private fun isLeapYear(year: Int): Boolean =
+            (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+
+        /** Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm). */
+        fun daysFromCivil(year: Int, month: Int, day: Int): Long {
+            val adjustedYear = if (month <= 2) year - 1 else year
+            val era = (if (adjustedYear >= 0) adjustedYear else adjustedYear - 399) / 400
+            val yearOfEra = adjustedYear - era * 400
+            val monthIndex = if (month > 2) month - 3 else month + 9
+            val dayOfYear = (153 * monthIndex + 2) / 5 + day - 1
+            val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+            return era.toLong() * 146_097L + dayOfEra.toLong() - 719_468L
         }
 
         /**

@@ -412,8 +412,9 @@ fun ExpressiveGameCard(
                     }
                 }
 
-                // Achievement Progress
-                if (showsAchievements(game) && game.totalAchievementsCount > 0) {
+                // Achievement Progress. GOG reports a percentage without counts, so the bar
+                // appears for its own figure too and the label says which shape it is.
+                if (hasAchievementFigure(game)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -450,7 +451,7 @@ fun ExpressiveGameCard(
                             }
 
                             Text(
-                                text = "${game.unlockedAchievementsCount} / ${game.totalAchievementsCount} (${game.achievementPercentInt}%)",
+                                text = achievementFigureLabel(game),
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -473,7 +474,7 @@ fun ExpressiveGameCard(
                             wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
                         )
                     }
-                } else if (achievementsLine(game).isNotBlank()) {
+                } else if (showsAchievements(game) && achievementsLine(game).isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -573,7 +574,7 @@ fun CompactGameRow(
                     )
                 }
 
-                if (showsAchievements(game) && game.totalAchievementsCount > 0) {
+                if (hasAchievementFigure(game)) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -589,7 +590,7 @@ fun CompactGameRow(
                                 },
                             )
                             Text(
-                                text = "${game.unlockedAchievementsCount}/${game.totalAchievementsCount} (${game.achievementPercentInt}%)",
+                                text = achievementFigureLabel(game),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -612,7 +613,8 @@ fun CompactGameRow(
                             wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
                         )
                     }
-                } else {
+                } else if (showsAchievements(game)) {
+                    // Only a service that does report achievements gets to say a game has none.
                     Text(
                         text = noAchievementsLabel(game),
                         style = MaterialTheme.typography.labelSmall,

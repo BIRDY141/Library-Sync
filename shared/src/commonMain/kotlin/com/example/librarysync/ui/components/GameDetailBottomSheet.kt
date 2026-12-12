@@ -210,7 +210,11 @@ fun GameDetailBottomSheet(
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(
-                                text = "${game.formattedRecentPlaytime} recent • ${game.lastPlayedLabel}",
+                                text = if (game.recentPlaytimeKnown) {
+                                    "${game.formattedRecentPlaytime} recent • ${game.lastPlayedLabel}"
+                                } else {
+                                    game.lastPlayedLabel.ifBlank { "No session recorded" }
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -246,6 +250,8 @@ fun GameDetailBottomSheet(
                                 text = when {
                                     game.totalAchievementsCount > 0 ->
                                         "${game.unlockedAchievementsCount} / ${game.totalAchievementsCount}"
+                                    game.hasAchievementPercentOnly ->
+                                        "${game.achievementPercentInt}%"
                                     game.unlockedAchievementsOverride != null ->
                                         "${game.unlockedAchievementsCount} unlocked"
                                     else -> "\u2014"
@@ -255,6 +261,9 @@ fun GameDetailBottomSheet(
                             Text(
                                 text = when {
                                     game.totalAchievementsCount > 0 -> "${game.achievementPercentInt}% unlocked"
+                                    // GOG publishes the share unlocked, not the counts. Saying
+                                    // which figure this is keeps it from reading as a count.
+                                    game.hasAchievementPercentOnly -> serviceLabelFor(game) + "'s own figure"
                                     game.unlockedAchievementsOverride != null -> "Count only"
                                     else -> "Not tracked"
                                 },
@@ -266,7 +275,7 @@ fun GameDetailBottomSheet(
                 }
             }
 
-            if (game.totalAchievementsCount > 0) {
+            if (hasAchievementFigure(game)) {
                 item {
                     LinearWavyProgressIndicator(
                         progress = { game.achievementProgress },
@@ -309,10 +318,15 @@ fun GameDetailBottomSheet(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
-                            text = if (game.totalAchievementsCount == 0) {
-                                noAchievementsLabel(game)
-                            } else {
-                                "Achievement details unavailable right now."
+                            text = when {
+                                game.hasAchievementPercentOnly && game.achievementStateDebug.isNullOrBlank() ->
+                                    serviceLabelFor(game) + " reports " + game.achievementPercentInt +
+                                        "% of this game's achievements unlocked. The list is loading."
+                                game.hasAchievementPercentOnly ->
+                                    serviceLabelFor(game) + " reports " + game.achievementPercentInt +
+                                        "% of this game's achievements unlocked, but the list did not arrive."
+                                game.totalAchievementsCount == 0 -> noAchievementsLabel(game)
+                                else -> "Achievement details unavailable right now."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
