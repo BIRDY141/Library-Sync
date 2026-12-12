@@ -516,6 +516,10 @@ class LibrarySyncViewModel(
             val enrichmentResult = steamRepository.fetchGameDetailEnrichment(
                 session = session,
                 appId = appId,
+                // The unlocked count from the progress summary is the one number we trust;
+                // the detail fetch cross-checks the per-row state against it.
+                expectedUnlockedCount = game.unlockedAchievementsOverride
+                    ?.takeIf { (game.totalAchievementsOverride ?: 0) > 0 },
             )
 
             enrichmentResult.fold(
@@ -541,6 +545,7 @@ class LibrarySyncViewModel(
                                     releaseYear = enrichment.releaseYear ?: item.releaseYear,
                                     isAchievementsLoading = false,
                                     achievementsLoaded = true,
+                                    achievementStateDebug = enrichment.achievementStateDebug,
                                 )
                             } else {
                                 item

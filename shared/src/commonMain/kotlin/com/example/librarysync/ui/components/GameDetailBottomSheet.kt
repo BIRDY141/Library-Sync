@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -76,8 +77,11 @@ fun GameDetailBottomSheet(
 
     // Steam can return the achievement list without saying which of them are unlocked.
     // In that case the counters come from the trusted progress summary and the
-    // Unlocked/Locked tabs are disabled rather than showing every row as locked.
-    val perAchievementStateKnown = game.achievements.any { it.unlockedKnown }
+    // Unlocked/Locked tabs are disabled rather than showing every row as locked. That only
+    // holds when every row is answered: a partly answered list would make the tab counts
+    // read as "you have unlocked none of these".
+    val perAchievementStateKnown = game.achievements.isNotEmpty() &&
+        game.achievements.all { it.unlockedKnown }
 
     val filteredAchievements = remember(game.achievements, activeTab) {
         when (activeTab) {
@@ -365,6 +369,26 @@ fun GameDetailBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
                             )
+                        }
+                    }
+                }
+
+                if (!perAchievementStateKnown) {
+                    game.achievementStateDebug?.takeIf { it.isNotBlank() }?.let { diagnostics ->
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ) {
+                                Text(
+                                    text = diagnostics,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                         }
                     }
                 }

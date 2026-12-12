@@ -78,6 +78,8 @@ data class Game(
     val totalAchievementsOverride: Int? = null,
     val isAchievementsLoading: Boolean = false,
     val achievementsLoaded: Boolean = false,
+    // What each achievement route answered, shown while the per-row state is unknown.
+    val achievementStateDebug: String? = null,
     val coverUrl: String? = null,
     val coverResolved: Boolean = false,
     val iconUrl: String? = null,
